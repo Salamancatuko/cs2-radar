@@ -1,0 +1,8 @@
+memmap.txt
+*.log
+*.bak
+*.tmp
+開發.md
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,295 @@
+/* CS2 DMA Radar - In-Game Steam Overlay & HUD Enhancement */
+
+:root {
+  --hud-bg: rgba(18, 22, 34, 0.94);
+  --hud-border: rgba(56, 189, 248, 0.35);
+  --hud-accent: #38bdf8;
+  --hud-text: #f1f5f9;
+  --hud-map-opacity: 1;
+  --hud-icon-scale: 1;
+}
+
+/* 1. 全局 100% 透明背景 (支援 Steam 局內 Shift+Tab 半透明釘選視窗) */
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  user-select: none;
+}
+
+#app {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* 地圖容器維持原生標準排版 (絕不對 #map-container 施加 CSS transform，確保坐標零偏差) */
+#map-container, #map {
+  width: 100vw !important;
+  height: 100vh !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+.leaflet-container,
+.leaflet-pane,
+.leaflet-map-pane,
+.leaflet-tile-pane,
+.leaflet-overlay-pane,
+.leaflet-shadow-pane,
+.leaflet-marker-pane,
+.leaflet-tooltip-pane,
+.leaflet-popup-pane {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* 2. 血量文字微調 (預設關閉，若開啟則精巧顯示於圖標下方) */
+.health-marker .health-text {
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  color: #fff !important;
+  text-shadow: 0 0 2px #000, 0 0 4px #000 !important;
+}
+
+/* 3. 左側控制面板樣式與隱藏動畫 */
+.control {
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease !important;
+  background: var(--hud-bg) !important;
+  color: var(--hud-text) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  border: 1px solid var(--hud-border) !important;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6) !important;
+  border-radius: 10px !important;
+  top: 45px !important;
+  left: 10px !important;
+  max-width: 260px !important;
+  z-index: 1000 !important;
+}
+
+.control.panel-collapsed {
+  transform: translateX(calc(-100% - 30px)) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.control h4 {
+  color: var(--hud-accent) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 4px;
+}
+
+.control label, .control div {
+  color: #cbd5e1 !important;
+}
+
+/* 4. 極簡懸浮控制按鈕 */
+.hud-mini-fab {
+  position: fixed;
+  z-index: 2000;
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--hud-accent);
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: bold;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.88;
+  transition: all 0.2s ease;
+}
+
+.hud-mini-fab:hover {
+  opacity: 1;
+  background: rgba(30, 41, 59, 0.95);
+  border-color: var(--hud-accent);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+}
+
+#hud-left-fab {
+  top: 8px;
+  left: 8px;
+}
+
+#hud-gear-fab {
+  top: 8px;
+  right: 8px;
+}
+
+/* 全域隱藏 HUD 按鈕 (按 H 鍵純淨雷達模式) */
+body.pure-map-mode .hud-mini-fab,
+body.pure-map-mode #hud-settings-popup,
+body.pure-map-mode .control {
+  display: none !important;
+}
+
+/* 5. 快速設定彈窗 */
+#hud-settings-popup {
+  position: fixed;
+  top: 40px;
+  right: 8px;
+  z-index: 2001;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 185px;
+}
+
+#hud-settings-popup.show {
+  display: flex;
+}
+
+.hud-action-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+  width: 100%;
+  transition: all 0.15s ease;
+}
+
+.hud-action-btn:hover {
+  background: var(--hud-accent);
+  color: #0f172a;
+  border-color: var(--hud-accent);
+}
+
+.hud-action-btn.active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #38bdf8;
+}
+
+/* 6. Steam Overlay HUD 模式 (隱藏 Leaflet 原生雜項) */
+body.hud-mode .leaflet-control-zoom,
+body.hud-mode .leaflet-control-attribution {
+  display: none !important;
+}
+
+/* 7. 圓形雷達遮罩 (以獨立懸浮層實作，完全不碰 Leaflet 地圖容器，保障坐標 100% 精準) */
+#hud-circle-mask-overlay {
+  position: fixed;
+  top: 0; left: 0; width: 100vw; height: 100vh;
+  pointer-events: none;
+  z-index: 500;
+  display: none;
+}
+
+body.radar-circle-mask #hud-circle-mask-overlay {
+  display: block;
+  background: radial-gradient(circle at center, transparent min(45vw, 45vh), rgba(11, 15, 25, 0.92) min(45.2vw, 45.2vh));
+}
+
+/* 8. 輔助準星線 */
+#hud-crosshair-overlay {
+  position: fixed;
+  top: 0; left: 0; width: 100vw; height: 100vh;
+  pointer-events: none;
+  z-index: 501;
+  display: none;
+  background: 
+    linear-gradient(to right, transparent calc(50% - 0.5px), rgba(56, 189, 248, 0.3) 50%, transparent calc(50% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(56, 189, 248, 0.3) 50%, transparent calc(50% + 0.5px));
+}
+
+body.radar-crosshair #hud-crosshair-overlay {
+  display: block;
+}
+
+/* 9. 地圖透明度與圖標縮放 (不更動 #map-container transform，確保 Leaflet 座標零偏差) */
+.leaflet-overlay-pane img.leaflet-image-layer {
+  opacity: var(--hud-map-opacity, 1) !important;
+  transition: opacity 0.12s ease;
+}
+
+.cs2-radar-icon svg {
+  transform: scale(var(--hud-icon-scale, 1));
+  transform-origin: center;
+}
+
+/* 10. 彈窗標題、滑桿與非阻塞 Toast */
+.hud-popup-title {
+  font-size: 11px;
+  font-weight: bold;
+  color: var(--hud-accent);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 4px;
+}
+
+.hud-popup-hint {
+  font-size: 10px;
+  color: #94a3b8;
+  text-align: center;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.hud-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 2px;
+}
+
+.hud-slider-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.hud-slider {
+  width: 100%;
+  accent-color: var(--hud-accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+#hud-toast {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 3000;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#hud-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
