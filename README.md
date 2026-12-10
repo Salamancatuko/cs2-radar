@@ -9,6 +9,13 @@
 3. **Scatter Read 批次採集**：使用 MemProcFS 5 輪 **Scatter Read**（`VMMDLL_Scatter_*` 搭配 `VMMDLL_FLAG_NOCACHE`）批次收集玩家座標、視角、血量、陣營與高度差，減少 PCIe 往返延遲。
 4. **即時推送介面**：內建單檔 HTTP 靜態服務與 RFC 6455 WebSocket + STOMP（`/radar` → `/topic/radar`）推送 JSON 影格至瀏覽器前端渲染。
 
+## 雷達與前端功能
+
+- **25 張擴展地圖池**：支援經典爆破、人質、軍備競賽／搭檔／社群等 25 張地圖（含 `web/assets/radars/` 精確校準邊界），並支援 `de_nuke`、`de_vertigo`、`de_train` 與 `ar_baggage` 上下層自動切換。
+- **HiDPI Canvas 2D 向量渲染**：玩家與敵人採用即時 HTML5 Canvas 2D 向量繪製——實心圓點搭配深色外描邊、Yaw 朝向三角箭頭與徑向漸層 FOV 視野扇形、115 遊戲單位高低差標記（上方 `T`／下方倒 `⊥`），以及陣亡後保留最後座標的灰色粗叉號（`×`）。
+- **解包複雜物件原圖**：於 `web/assets/icons/` 內建 CS2 解包高解析物件圖示（C4 炸彈、拆彈包、人質與煙霧／閃光／燃燒／高爆／誘餌投擲物）。
+- **C4 炸彈與拆彈包即時追蹤**：後端讀取 `dwWeaponC4`、`dwPlantedC4`、`dwGameRules` 與 `m_bPawnHasDefuser`，即時標示攜帶 C4 的玩家（琥珀金外環 + C4 圖示）、掉落／已安裝炸彈位置（含拆彈中提示）及 CT 拆彈包持有者。
+
 ## 隨附驅動與執行依賴
 
 - `vmm.dll`（MemProcFS v5.19.5）

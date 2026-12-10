@@ -231,6 +231,27 @@ body.radar-crosshair #hud-crosshair-overlay {
   transform-origin: center;
 }
 
+#hud-vector-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 650;
+}
+
+#select-test-map optgroup {
+  background: #0f172a;
+  color: #38bdf8;
+  font-style: normal;
+  font-weight: 700;
+}
+
+#select-test-map option {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
 /* 10. 彈窗標題、滑桿與非阻塞 Toast */
 .hud-popup-title {
   font-size: 11px;

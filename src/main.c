@@ -23,13 +23,13 @@
  *   - alive         = (lifeState == 256)
  *   - local player  = (LocalPlayerController == pawn)
  *   - enemy         = (localTeam != team)
- *   - sameLevel     = |pawnZ - localZ| < 250.0f
+ *   - sameLevel     = |pawnZ - localZ| < 115.0f
  *   - coords        = x = origin.y (m_vOldOrigin+4), y = origin.x (m_vOldOrigin+0)
  *                     (Leaflet L.latLng(x/10, y/10) expects lat=Y, lng=X;
  *                      unknown-map branch rotates (x, y) by localYaw - 90)
  *   - angles        = 90.0f - pawnYaw (unknown-map branch adds localYaw - 90)
  *   - map name      = *(u64*)(mapNameAddress + 392) matched token-exact
- *                     against the 9 official maps, polled ~1x/second
+ *                     against the 25 official/extended maps, polled ~1x/second
  *   - tick          = milliseconds elapsed by the current update cycle
  *
  * Build (MinGW-w64):
@@ -100,8 +100,11 @@ static VMM_HANDLE g_vmm = NULL;
 /* -------------------------------------------------------------- offsets */
 typedef struct {
     u64 dwLocalPlayerPawn, dwEntityList, dwGameTypes, dwGlobalVars;
+    u64 dwPlantedC4, dwWeaponC4, dwGameRules;
     u64 m_iHealth, m_iPawnArmor, m_lifeState, m_angEyeAngles;
     u64 m_iTeamNum, m_hPlayerPawn, m_vOldOrigin, m_iCompTeammateColor;
+    u64 m_bPawnHasDefuser, m_pGameSceneNode, m_hOwnerEntity, m_vecAbsOrigin;
+    u64 m_bBombPlanted, m_bBombTicking, m_bBombDefused, m_bBeingDefused;
 } Offsets;
 static Offsets g_off;
 
@@ -118,14 +121,19 @@ static u64  g_map_name_addr = 0;
 static char g_map_name[128] = "";
 
 static const char *const KNOWN_MAPS[] = {
-    "de_ancient", "de_dust2", "de_inferno", "de_mirage", "de_nuke",
-    "de_overpass", "de_train", "de_vertigo", "de_anubis"
+    "ar_baggage", "ar_shoots_night", "ar_shoots",
+    "cs_italy", "cs_office", "cs_shelter",
+    "de_ancient_night", "de_ancient", "de_anubis",
+    "de_boulder", "de_cache", "de_cbble", "de_debris",
+    "de_dust2", "de_dust", "de_eldorado", "de_fachwerk",
+    "de_inferno", "de_mirage", "de_nuke", "de_overpass",
+    "de_poseidon", "de_train", "de_vertigo", "rush_001"
 };
 #define KNOWN_MAP_COUNT ((int)(sizeof KNOWN_MAPS / sizeof KNOWN_MAPS[0]))
 
 #define ENTITY_SLOTS 64
 #define ENTITY_STRIDE 112
-#define LEVEL_HEIGHT  250.0f
+#define LEVEL_HEIGHT  115.0f
 
 /* Runtime-loaded scatter API (optional; falls back to sync reads if the
  * loaded vmm.dll predates them). */
@@ -228,6 +236,9 @@ static int load_offsets(void)
     g_off.dwEntityList         = parse_hex_value(buf, "dwEntityList");
     g_off.dwGameTypes          = parse_hex_value(buf, "dwGameTypes");
     g_off.dwGlobalVars         = parse_hex_value(buf, "dwGlobalVars");
+    g_off.dwPlantedC4          = parse_hex_value(buf, "dwPlantedC4");
+    g_off.dwWeaponC4           = parse_hex_value(buf, "dwWeaponC4");
+    g_off.dwGameRules          = parse_hex_value(buf, "dwGameRules");
     g_off.m_iHealth            = parse_hex_value(buf, "m_iHealth");
     g_off.m_iPawnArmor         = parse_hex_value(buf, "m_iPawnArmor");
     g_off.m_lifeState          = parse_hex_value(buf, "m_lifeState");
@@ -236,6 +247,14 @@ static int load_offsets(void)
     g_off.m_hPlayerPawn        = parse_hex_value(buf, "m_hPlayerPawn");
     g_off.m_vOldOrigin         = parse_hex_value(buf, "m_vOldOrigin");
     g_off.m_iCompTeammateColor = parse_hex_value(buf, "m_iCompTeammateColor");
+    g_off.m_bPawnHasDefuser    = parse_hex_value(buf, "m_bPawnHasDefuser");
+    g_off.m_pGameSceneNode     = parse_hex_value(buf, "m_pGameSceneNode");
+    g_off.m_hOwnerEntity       = parse_hex_value(buf, "m_hOwnerEntity");
+    g_off.m_vecAbsOrigin       = parse_hex_value(buf, "m_vecAbsOrigin");
+    g_off.m_bBombPlanted       = parse_hex_value(buf, "m_bBombPlanted");
+    g_off.m_bBombTicking       = parse_hex_value(buf, "m_bBombTicking");
+    g_off.m_bBombDefused       = parse_hex_value(buf, "m_bBombDefused");
+    g_off.m_bBeingDefused      = parse_hex_value(buf, "m_bBeingDefused");
     log_msg("[+] Read offsets.json file from %s", g_offsets_path);
     return 0;
 }
@@ -342,6 +361,12 @@ static u64 rd64(u64 addr)
 {
     u64 v = 0;
     if (!mem_read(addr, &v, 8)) return 0;
+    return v;
+}
+static u8 rd8(u64 addr)
+{
+    u8 v = 0;
+    if (!mem_read(addr, &v, 1)) return 0;
     return v;
 }
 static int rd32(u64 addr)
@@ -538,6 +563,7 @@ typedef struct {
     u64   pawn[ENTITY_SLOTS];
     int   team[ENTITY_SLOTS];
     int   color[ENTITY_SLOTS];
+    int   has_defuser[ENTITY_SLOTS];
     float origin[ENTITY_SLOTS][3];
     int   health[ENTITY_SLOTS];
     int   armor[ENTITY_SLOTS];
@@ -554,6 +580,7 @@ typedef struct {
     u32   off_team[ENTITY_SLOTS], idx_team[ENTITY_SLOTS];
     u32   off_color[ENTITY_SLOTS], idx_color[ENTITY_SLOTS];
     u32   off_handle[ENTITY_SLOTS], idx_handle[ENTITY_SLOTS];
+    u32   off_defuser[ENTITY_SLOTS], idx_defuser[ENTITY_SLOTS];
     u32   off_mid_chunk[64], idx_mid_chunk[64];
     u32   off_pawn[ENTITY_SLOTS], idx_pawn[ENTITY_SLOTS];
     u32   off_org[ENTITY_SLOTS], idx_org[ENTITY_SLOTS];
@@ -736,16 +763,21 @@ static int gather_frame_scatter(void)
         g_scr.local_team    = rd32(new_lp + g_off.m_iTeamNum);
     }
 
-    /* ---- Round 2: individual 4-byte controller fields (no wide span merge) ---- */
+    /* ---- Round 2: individual controller fields (no wide span merge) ---- */
     if (!sc_begin_round()) return 0;
     for (int i = 0; i < ENTITY_SLOTS; i++) {
-        g_scr.off_team[i]   = SCATTER_BAD_OFF; g_scr.idx_team[i]   = SCATTER_BAD_OFF;
-        g_scr.off_color[i]  = SCATTER_BAD_OFF; g_scr.idx_color[i]  = SCATTER_BAD_OFF;
-        g_scr.off_handle[i] = SCATTER_BAD_OFF; g_scr.idx_handle[i] = SCATTER_BAD_OFF;
+        g_scr.off_team[i]    = SCATTER_BAD_OFF; g_scr.idx_team[i]    = SCATTER_BAD_OFF;
+        g_scr.off_color[i]   = SCATTER_BAD_OFF; g_scr.idx_color[i]   = SCATTER_BAD_OFF;
+        g_scr.off_handle[i]  = SCATTER_BAD_OFF; g_scr.idx_handle[i]  = SCATTER_BAD_OFF;
+        g_scr.off_defuser[i] = SCATTER_BAD_OFF; g_scr.idx_defuser[i] = SCATTER_BAD_OFF;
+        g_scr.has_defuser[i] = 0;
         if (!g_scr.ent[i]) continue;
         if (!sc_prep(g_scr.ent[i] + g_off.m_iTeamNum, 4, &g_scr.off_team[i], &g_scr.idx_team[i])) return 0;
         if (!sc_prep(g_scr.ent[i] + g_off.m_iCompTeammateColor, 4, &g_scr.off_color[i], &g_scr.idx_color[i])) return 0;
         if (!sc_prep(g_scr.ent[i] + g_off.m_hPlayerPawn, 4, &g_scr.off_handle[i], &g_scr.idx_handle[i])) return 0;
+        if (g_off.m_bPawnHasDefuser) {
+            if (!sc_prep(g_scr.ent[i] + g_off.m_bPawnHasDefuser, 1, &g_scr.off_defuser[i], &g_scr.idx_defuser[i])) return 0;
+        }
     }
     if (g_scr.read_count == 0) return 1;
     if (!p_Scatter_Exec(g_scatter)) return 0;
@@ -763,6 +795,8 @@ static int gather_frame_scatter(void)
             memcpy(&color, g_scr.arena + g_scr.off_color[i], 4);
         if (g_scr.cb_read[g_scr.idx_handle[i]] == 4)
             memcpy(&h, g_scr.arena + g_scr.off_handle[i], 4);
+        if (g_scr.idx_defuser[i] != SCATTER_BAD_OFF && g_scr.cb_read[g_scr.idx_defuser[i]] == 1)
+            g_scr.has_defuser[i] = (g_scr.arena[g_scr.off_defuser[i]] != 0);
         g_scr.team[i] = team;
         g_scr.color[i] = color;
         g_scr.handle[i] = h;
@@ -868,46 +902,119 @@ static int gather_frame_scatter(void)
     return 1;
 }
 
-/* Append one player entry to the JSON buffer. */
-static void emit_entry(StrBuf *sb, int *first, u64 ent, u64 pawn,
-                       int team, int health, int armor, int life, int color,
-                       const float org[3], float eye_yaw, int know,
-                       float local_z, int local_team, float local_eye_yaw)
+enum { C4_NONE = 0, C4_CARRIED = 1, C4_DROPPED = 2, C4_PLANTED = 3 };
+typedef struct {
+    int   state;
+    u64   carrier_pawn;
+    float origin[3];
+    int   ticking;
+    int   being_defused;
+} C4State;
+static C4State g_c4;
+
+/* Resolve C4 state (planted -> carried -> dropped). */
+static void read_c4_state(void)
+{
+    memset(&g_c4, 0, sizeof g_c4);
+    if (!g_client_base || !g_entity_list_root) return;
+
+    u64 rules = g_off.dwGameRules ? rd64(g_client_base + g_off.dwGameRules) : 0;
+    int planted_flag = (rules && g_off.m_bBombPlanted) ? (rd8(rules + g_off.m_bBombPlanted) != 0) : 0;
+    if (planted_flag && g_off.dwPlantedC4 && g_off.m_pGameSceneNode && g_off.m_vecAbsOrigin) {
+        u64 p1 = rd64(g_client_base + g_off.dwPlantedC4);
+        u64 pc4 = p1 ? rd64(p1) : 0;
+        if (pc4) {
+            int defused = g_off.m_bBombDefused ? (rd8(pc4 + g_off.m_bBombDefused) != 0) : 0;
+            u64 node = rd64(pc4 + g_off.m_pGameSceneNode);
+            if (!defused && node && read_vec3(node + g_off.m_vecAbsOrigin, g_c4.origin) &&
+                (g_c4.origin[0] != 0.0f || g_c4.origin[1] != 0.0f || g_c4.origin[2] != 0.0f)) {
+                g_c4.state = C4_PLANTED;
+                g_c4.ticking = g_off.m_bBombTicking ? (rd8(pc4 + g_off.m_bBombTicking) != 0) : 1;
+                g_c4.being_defused = g_off.m_bBeingDefused ? (rd8(pc4 + g_off.m_bBeingDefused) != 0) : 0;
+                return;
+            }
+        }
+    }
+
+    if (g_off.dwWeaponC4 && g_off.m_hOwnerEntity) {
+        u64 w1 = rd64(g_client_base + g_off.dwWeaponC4);
+        u64 wc4 = w1 ? rd64(w1) : 0;
+        if (wc4) {
+            u32 owner_h = (u32)rd32(wc4 + g_off.m_hOwnerEntity);
+            if (owner_h && owner_h != 0xFFFFFFFFu) {
+                u64 mid = rd64(g_entity_list_root + 16 + ((u64)((owner_h & 0x7FFFu) >> 9)) * 8);
+                u64 cp = mid ? rd64(mid + (u64)(owner_h & 511) * ENTITY_STRIDE) : 0;
+                if (cp) {
+                    g_c4.state = C4_CARRIED;
+                    g_c4.carrier_pawn = cp;
+                    return;
+                }
+            } else if (g_off.m_pGameSceneNode && g_off.m_vecAbsOrigin) {
+                u64 node = rd64(wc4 + g_off.m_pGameSceneNode);
+                if (node && read_vec3(node + g_off.m_vecAbsOrigin, g_c4.origin) &&
+                    (g_c4.origin[0] != 0.0f || g_c4.origin[1] != 0.0f || g_c4.origin[2] != 0.0f)) {
+                    g_c4.state = C4_DROPPED;
+                }
+            }
+        }
+    }
+}
+
+/* Shared CS2 world (x, y, z) -> Leaflet radar (x=origin.y, y=origin.x)
+ * transform, including unknown-map rotation. */
+static void transform_xy(const float org[3], int know, float local_eye_yaw,
+                         float *out_x, float *out_y)
 {
     /* Frontend Leaflet L.latLng(s.x/10, s.y/10) expects lat = CS2 Y (org[1])
      * and lng = CS2 X (org[0]), matching PlayerAddressUpdateThread.class. */
     float raw_x = org[1];
     float raw_y = org[0];
-    float z = org[2];
-    float out_x = raw_x;
-    float out_y = raw_y;
-    float yaw = 90.0f - eye_yaw;
     if (!know) {
         float rot = local_eye_yaw - 90.0f;
         double rad = (double)rot * (3.14159265358979323846 / 180.0);
         double cs = cos(rad), sn = sin(rad);
-        out_x = (float)((double)raw_x * cs - (double)raw_y * sn);
-        out_y = (float)((double)raw_x * sn + (double)raw_y * cs);
-        yaw = yaw + rot;
+        *out_x = (float)((double)raw_x * cs - (double)raw_y * sn);
+        *out_y = (float)((double)raw_x * sn + (double)raw_y * cs);
+    } else {
+        *out_x = raw_x;
+        *out_y = raw_y;
     }
+}
+
+/* Append one player entry to the JSON buffer. */
+static void emit_entry(StrBuf *sb, int *first, u64 ent, u64 pawn,
+                       int team, int health, int armor, int life, int color,
+                       int has_defuser, const float org[3], float eye_yaw,
+                       int know, float local_z, int local_team, float local_eye_yaw)
+{
+    float out_x = 0, out_y = 0;
+    transform_xy(org, know, local_eye_yaw, &out_x, &out_y);
+    float z = org[2];
+    float yaw = 90.0f - eye_yaw;
+    if (!know) yaw += (local_eye_yaw - 90.0f);
     float dz = z - local_z;
     if (dz < 0) dz = -dz;
     int alive = (life == 256);
     int is_local = (g_local_player == pawn);
     int enemy = (local_team != team);
     int same_level = dz < LEVEL_HEIGHT;
+    int has_c4 = (alive && g_c4.state == C4_CARRIED && g_c4.carrier_pawn == pawn);
+    int has_def = (alive && has_defuser != 0);
     if (!*first) sb_append(sb, ",");
     *first = 0;
     sb_append(sb,
         "{\"entityAddress\":%llu,\"entityPawnAddress\":%llu,"
         "\"teamId\":%d,\"health\":%d,\"armor\":%d,"
         "\"alive\":%s,\"localPlayer\":%s,\"enemy\":%s,"
+        "\"hasC4\":%s,\"hasDefuser\":%s,"
         "\"x\":%g,\"y\":%g,\"z\":%g,\"zDiff\":%g,\"angles\":%g,"
         "\"sameLevel\":%s,\"compTeammateColor\":%d}",
         (u64)ent, (u64)pawn, team, health, armor,
         alive ? "true" : "false",
         is_local ? "true" : "false",
         enemy ? "true" : "false",
+        has_c4 ? "true" : "false",
+        has_def ? "true" : "false",
         finite_d(out_x), finite_d(out_y), finite_d(z), finite_d(z - local_z), finite_d(yaw),
         same_level ? "true" : "false", color);
 }
@@ -923,9 +1030,12 @@ static void gather_frame_sync(StrBuf *sb, int *first, int know)
     g_entity_chunk0 = chunk0;
     g_local_player = g_client_base ? rd64(g_client_base + g_off.dwLocalPlayerPawn) : 0;
     if (!root || !chunk0) {
+        memset(&g_c4, 0, sizeof g_c4);
         record_empty_frame();
         return;
     }
+
+    read_c4_state();
 
     float local_origin[3] = { 0, 0, 0 };
     float local_eye_yaw = 0;
@@ -936,6 +1046,7 @@ static void gather_frame_sync(StrBuf *sb, int *first, int know)
         local_eye_yaw = rdf32(g_local_player + g_off.m_angEyeAngles + 4);
         local_team = rd32(g_local_player + g_off.m_iTeamNum);
     }
+    g_scr.local_eye_yaw = local_eye_yaw;
 
     int any_ent = 0;
     for (int i = 0; i < ENTITY_SLOTS; i++) {
@@ -946,6 +1057,7 @@ static void gather_frame_sync(StrBuf *sb, int *first, int know)
         if (!h || h == 0xFFFFFFFFu) continue;
         int color = rd32(ent + g_off.m_iCompTeammateColor);
         int team  = rd32(ent + g_off.m_iTeamNum);
+        int has_defuser = g_off.m_bPawnHasDefuser ? (rd8(ent + g_off.m_bPawnHasDefuser) != 0) : 0;
         u64 mid = rd64(g_entity_list_root + 16 + ((u64)((h & 0x7FFFu) >> 9)) * 8);
         if (!mid) continue;
         u64 pawn = rd64(mid + (u64)(h & 511) * ENTITY_STRIDE);
@@ -956,7 +1068,7 @@ static void gather_frame_sync(StrBuf *sb, int *first, int know)
         int armor  = rd32(pawn + g_off.m_iPawnArmor);
         int life   = rd32(pawn + g_off.m_lifeState);
         float eye_yaw = rdf32(pawn + g_off.m_angEyeAngles + 4);
-        emit_entry(sb, first, ent, pawn, team, health, armor, life, color,
+        emit_entry(sb, first, ent, pawn, team, health, armor, life, color, has_defuser,
                    org, eye_yaw, know, local_origin[2], local_team, local_eye_yaw);
     }
     if (!any_ent) record_empty_frame();
@@ -972,16 +1084,30 @@ static int build_radar_json(char **out, int *out_len)
     sb_append(&sb, "{\"playerList\":[");
     int first = 1;
     if (scatter_api_ok() && gather_frame_scatter()) {
+        read_c4_state();
         for (int i = 0; i < ENTITY_SLOTS; i++) {
             if (!g_scr.have_pawn[i]) continue;
             emit_entry(&sb, &first, g_scr.ent[i], g_scr.pawn[i],
                        g_scr.team[i], g_scr.health[i], g_scr.armor[i], g_scr.life[i],
-                       g_scr.color[i],
+                       g_scr.color[i], g_scr.has_defuser[i],
                        g_scr.origin[i], g_scr.eye_yaw[i], know,
                        g_scr.local_origin[2], g_scr.local_team, g_scr.local_eye_yaw);
         }
     } else {
         gather_frame_sync(&sb, &first, know);
+    }
+    sb_append(&sb, "],\"objects\":[");
+    if (g_c4.state == C4_DROPPED || g_c4.state == C4_PLANTED) {
+        float cx = 0, cy = 0;
+        transform_xy(g_c4.origin, know, g_scr.local_eye_yaw, &cx, &cy);
+        sb_append(&sb,
+            "{\"type\":\"c4\",\"x\":%g,\"y\":%g,\"z\":%g,"
+            "\"planted\":%s,\"dropped\":%s,\"ticking\":%s,\"beingDefused\":%s}",
+            finite_d(cx), finite_d(cy), finite_d(g_c4.origin[2]),
+            (g_c4.state == C4_PLANTED) ? "true" : "false",
+            (g_c4.state == C4_DROPPED) ? "true" : "false",
+            g_c4.ticking ? "true" : "false",
+            g_c4.being_defused ? "true" : "false");
     }
     sb_append(&sb, "],\"mapName\":");
     json_escape(&sb, g_map_name);
